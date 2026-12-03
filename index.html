@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#16201c" />
+    <meta name="robots" content="noindex" />
+    <title>Matra Lisensi</title>
+    <link rel="manifest" href="manifest.json" />
+    <link rel="icon" href="ikon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="ikon-192.png" />
+    <style>
+        :root { --ink: #16201c; --kayu: #c8894f; --latar: #f4f6f5; --garis: #e3e8e5; --redup: #5b6a62; --merah: #b3261e; --hijau: #1e6b45; }
+        * { box-sizing: border-box; }
+        body { margin: 0; background: var(--latar); color: var(--ink); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+        header { background: var(--ink); color: #fff; padding: .9rem 1.25rem; display: flex; align-items: center; gap: .75rem; }
+        header img { width: 32px; height: 32px; border-radius: 6px; }
+        header h1 { font-size: 1.5rem; margin: 0; font-weight: 600; }
+        main { max-width: 640px; margin: 0 auto; padding: 1.25rem; display: grid; gap: 1rem; }
+        section { background: #fff; border: 1px solid var(--garis); border-radius: 10px; padding: 1rem 1.1rem; }
+        h2 { font-size: 1.2rem; margin: 0 0 .6rem; }
+        label { display: block; font-weight: 600; margin: .6rem 0 .25rem; }
+        textarea, input[type=text], input[type=date], input[inputmode] { width: 100%; padding: .55rem .65rem; border: 1px solid #c9d2cd; border-radius: 8px; font: inherit; background: #fff; color: inherit; }
+        textarea { font-family: ui-monospace, Consolas, monospace; font-size: 13px; resize: vertical; }
+        textarea[readonly] { background: var(--latar); }
+        input:focus, textarea:focus, button:focus-visible { outline: 2px solid var(--kayu); outline-offset: 1px; }
+        .bantu { color: var(--redup); font-size: 13px; margin: .3rem 0 0; }
+        .ok { color: var(--hijau); } .salah { color: var(--merah); }
+        .baris { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
+        .baris input[inputmode] { width: 5rem; }
+        button { background: var(--ink); color: #fff; border: 0; border-radius: 8px; padding: .55rem 1rem; font: inherit; font-weight: 600; cursor: pointer; margin-top: .75rem; }
+        button.kedua { background: #fff; color: var(--ink); border: 1px solid #c9d2cd; }
+        button:disabled { opacity: .45; cursor: not-allowed; }
+        [hidden] { display: none !important; }
+    </style>
+</head>
+<body>
+    <header><img src="ikon.svg" alt="" /><h1>Matra Lisensi</h1></header>
+    <main>
+        <section id="bagKunci">
+            <h2>Kunci privat</h2>
+            <p id="statusKunci" class="bantu">Memeriksa…</p>
+            <div id="imporKunci" hidden>
+                <label for="fileKunci">File kunci-privat.pem</label>
+                <input type="file" id="fileKunci" accept=".pem,text/plain" />
+                <p class="bantu">Kunci hanya disimpan di browser perangkat ini dan tidak bisa dibaca keluar lagi. Tidak ada yang dikirim ke server.</p>
+            </div>
+            <button type="button" id="btnHapusKunci" class="kedua" hidden>Hapus kunci dari perangkat ini</button>
+        </section>
+
+        <section>
+            <h2>Kode instalasi</h2>
+            <label for="kode">Tempel kode dari email atau WhatsApp klien</label>
+            <textarea id="kode" rows="3" spellcheck="false" autocomplete="off" placeholder="MTR-…"></textarea>
+            <p id="infoKode" class="bantu" aria-live="polite">Tempel kode yang diawali MTR-.</p>
+        </section>
+
+        <section>
+            <h2>Key aktivasi untuk klien</h2>
+            <label for="pelanggan">Nama pelanggan</label>
+            <input type="text" id="pelanggan" placeholder="mis. PT Contoh Mebel" />
+            <p class="bantu">Tampil di halaman Lisensi klien.</p>
+            <label for="sampai">Berlaku sampai</label>
+            <input type="date" id="sampai" />
+            <p class="bantu">Kosong = berlaku selamanya.</p>
+            <button type="button" id="btnAktivasi" disabled>Buat key aktivasi</button>
+        </section>
+
+        <section>
+            <h2>Token Super Admin (untuk Anda sendiri)</h2>
+            <label for="jam">Berlaku</label>
+            <div class="baris"><input id="jam" inputmode="numeric" value="8" /> <span>jam (1-72)</span></div>
+            <p class="bantu">Di klien: halaman Login &gt; Masuk sebagai developer, tempel token.</p>
+            <button type="button" id="btnToken" disabled>Buat token Super Admin</button>
+        </section>
+
+        <section id="bagHasil" hidden>
+            <h2 id="judulHasil"></h2>
+            <textarea id="hasil" rows="4" readonly></textarea>
+            <button type="button" id="btnSalin">Salin</button>
+        </section>
+    </main>
+
+    <script type="module">
+        import { bacaKode, imporKunciPem, keyAktivasi, tokenSuperAdmin } from "./lisensi.js";
+
+        const $ = id => document.getElementById(id);
+        let kunci = null, kode = null;
+
+        // IndexedDB: satu CryptoKey non-extractable (structured clone)
+        const db = () => new Promise((ok, gagal) => {
+            const r = indexedDB.open("matra-lisensi", 1);
+            r.onupgradeneeded = () => r.result.createObjectStore("kunci");
+            r.onsuccess = () => ok(r.result);
+            r.onerror = () => gagal(r.error);
+        });
+        const simpan = async (nilai) => {
+            const d = await db();
+            await new Promise((ok, gagal) => {
+                const tx = d.transaction("kunci", "readwrite");
+                nilai ? tx.objectStore("kunci").put(nilai, "privat") : tx.objectStore("kunci").delete("privat");
+                tx.oncomplete = ok; tx.onerror = () => gagal(tx.error);
+            });
+        };
+        const ambil = async () => {
+            const d = await db();
+            return new Promise((ok, gagal) => {
+                const r = d.transaction("kunci").objectStore("kunci").get("privat");
+                r.onsuccess = () => ok(r.result ?? null); r.onerror = () => gagal(r.error);
+            });
+        };
+
+        function tampilKunci() {
+            $("statusKunci").textContent = kunci ? "Kunci privat tersimpan di perangkat ini." : "Belum ada kunci di perangkat ini. Impor file kunci-privat.pem dari komputer developer (%APPDATA%\\MatraLisensi).";
+            $("statusKunci").className = "bantu " + (kunci ? "ok" : "salah");
+            $("imporKunci").hidden = !!kunci;
+            $("btnHapusKunci").hidden = !kunci;
+            perbaruiTombol();
+        }
+
+        function perbaruiTombol() {
+            $("btnAktivasi").disabled = $("btnToken").disabled = !(kunci && kode);
+        }
+
+        $("fileKunci").addEventListener("change", async e => {
+            const f = e.target.files[0];
+            if (!f) return;
+            try {
+                kunci = await imporKunciPem(await f.text());
+                await simpan(kunci);
+            } catch (err) {
+                $("statusKunci").textContent = err.message;
+                $("statusKunci").className = "bantu salah";
+                return;
+            } finally { e.target.value = ""; }
+            tampilKunci();
+        });
+
+        $("btnHapusKunci").addEventListener("click", async () => {
+            if (!confirm("Hapus kunci dari perangkat ini? Pastikan file kunci-privat.pem masih ada cadangannya.")) return;
+            await simpan(null);
+            kunci = null;
+            tampilKunci();
+        });
+
+        $("kode").addEventListener("input", () => {
+            $("bagHasil").hidden = true;
+            const info = $("infoKode");
+            kode = null;
+            if (!$("kode").value.trim()) { info.textContent = "Tempel kode yang diawali MTR-."; info.className = "bantu"; }
+            else try {
+                kode = bacaKode($("kode").value);
+                const d = new Date(kode.dibuat);
+                info.textContent = `Komputer ${kode.komputer} · dipasang ${isNaN(d) ? kode.dibuat : d.toLocaleString("id-ID", { dateStyle: "short", timeStyle: "short" })}` + (kode.versi ? ` · versi ${kode.versi}` : "");
+                info.className = "bantu ok";
+            } catch (err) { info.textContent = err.message; info.className = "bantu salah"; }
+            perbaruiTombol();
+        });
+
+        async function buat(judul, fn) {
+            try {
+                $("hasil").value = await fn();
+                $("judulHasil").textContent = judul;
+                $("btnSalin").textContent = "Salin";
+                $("bagHasil").hidden = false;
+                $("bagHasil").scrollIntoView({ behavior: "smooth", block: "nearest" });
+            } catch (err) { alert(err.message); }
+        }
+
+        $("btnAktivasi").addEventListener("click", () =>
+            buat("Key aktivasi (kirim ke klien)", () => keyAktivasi(kode, $("pelanggan").value, $("sampai").value || null, kunci)));
+
+        $("btnToken").addEventListener("click", () => {
+            const jam = parseInt($("jam").value, 10);
+            if (!(jam >= 1 && jam <= 72)) { alert("Jam harus 1 sampai 72."); return; }
+            buat(`Token Super Admin (berlaku ${jam} jam)`, () => tokenSuperAdmin(kode, jam, kunci));
+        });
+
+        $("btnSalin").addEventListener("click", async () => {
+            try { await navigator.clipboard.writeText($("hasil").value); }
+            catch { $("hasil").select(); document.execCommand("copy"); }
+            $("btnSalin").textContent = "Tersalin";
+        });
+
+        if (!window.isSecureContext || !crypto.subtle) {
+            $("statusKunci").textContent = "Halaman harus dibuka lewat HTTPS atau localhost (WebCrypto tidak tersedia).";
+            $("statusKunci").className = "bantu salah";
+        } else {
+            try { kunci = await ambil(); } catch { kunci = null; }
+            tampilKunci();
+            if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => { });
+        }
+    </script>
+</body>
+</html>
